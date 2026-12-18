@@ -19,7 +19,7 @@ rule plot_expected_vs_actual_hostile_all:
         script="Plot_all_benchmarked_reads_breakdowns.R"
     shell:
         """
-        Rscript {params.script} -m {input.metadata} -o {output.plot}
+        Rscript {params.script} -i {input.metadata} -o {output.plot}
         """
 
 

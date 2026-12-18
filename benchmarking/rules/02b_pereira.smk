@@ -42,7 +42,7 @@ rule run_HoMi_mock_data:
         runtime=int(24*60), # min
         homi_runs=1
     params:
-        homi_args=homi_args,
+        homi_args=pereira_homi_args,
         cleanup_flag=homi_cleanup_flag
     shell:
         """

@@ -87,7 +87,6 @@ host_map_method: HISAT2
 
 get_kraken_db_runtime: 600
 get_kraken_db_partition: acpu
-run_kraken_runtime: 8
 
 ################################
 ### Partition ###

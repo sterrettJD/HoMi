@@ -105,6 +105,7 @@ The default limits are for a computer with 32 GB of memory and 4 CPU cores. Memo
 
 | Variable | Default | Description |
 | --- | --- | --- |
+| `EXECUTOR` | `local` | Set to `lpcc` to submit the jobs to SLURM. See Run on a Small Cluster with SLURM (lpcc). |
 | `CORES` | 4 | CPU cores for Snakemake and for each HoMi run |
 | `HOMI_MEM_MB` | 26000 | Memory for each HoMi run |
 | `KRAKEN_MEM_MB` | 18000 | Memory for each Kraken2 job in HoMi |
@@ -129,7 +130,9 @@ The first run downloads the MetaPhlAn, ChocoPhlAn, UniRef90 and utility mapping 
 
 #### Delete Intermediate Files
 
-In local mode, the pipeline runs `cleanup_homi_run.py` after each HoMi run. HoMi runs one at a time, so the disk must hold the intermediate files of only one run. The script keeps the files that the plots use: the reads breakdown report, the Kraken2 `Combined-taxonomy.tsv` and the MetaPhlAn bugs lists. It deletes the trimmed reads, the Kraken2 read outputs, the HUMAnN temporary files and the nonhost reads. These deletions do not cause Snakemake to run HoMi steps again, as they aren't required files for completion. To keep the files, set `CLEANUP_HOMI=false`.
+The run_benchmarking script runs `cleanup_homi_run.py` after each HoMi run. HoMi runs one at a time, so the disk only has to hold the intermediate files of only one run. 
+
+The script keeps the files that the plots use: the reads breakdown report, the Kraken2 `Combined-taxonomy.tsv` and the MetaPhlAn bugs lists. It deletes the trimmed reads, the Kraken2 read outputs, the HUMAnN temporary files and the nonhost reads. These deletions do not cause Snakemake to run HoMi steps again, as they aren't required files for completion. To keep the files, set `CLEANUP_HOMI=false`.
 
 If a changed param made a completed step run again, HoMi would have to start again from read trimming, so the local mode runs HoMi with `--rerun-triggers mtime`. Only missing or older files make HoMi steps run. 
 
@@ -137,10 +140,6 @@ This script can be run outside the pipeline - it deletes only the files that HoM
 ```bash
 python cleanup_homi_run.py semi/dna_semi_HoMi_config.yaml
 python cleanup_homi_run.py semi/dna_semi_HoMi_config.yaml --delete
-```
-To do this for all semi configs:
-```bash
-for c in semi/*_semi_HoMi_config.yaml; do python cleanup_homi_run.py "$c" --delete; done
 ```
 
 ### Run on an HPC with SLURM
@@ -155,6 +154,67 @@ for c in semi/*_semi_HoMi_config.yaml; do python cleanup_homi_run.py "$c" --dele
        --default-resources qos=<qos> \
        --use-conda
    ```
+
+### Example Running on a Small Cluster with SLURM (lpcc)
+
+Use `executor=lpcc` runs on John's local small SLURM [cluster](https://github.com/sterrettJD/lpcc). Its nodes have 4 to 8 CPUs and 7 to 29 GB of memory. This mode has these differences from the HPC mode:
+
+* HoMi runs to the Kraken2, reads breakdown, MultiQC and HUMAnN outputs, the same as a local run. 
+* Kraken2 uses 18 GB, HUMAnN uses 24 GB and each job uses a maximum of 4 threads. Thus, `sbatch` accepts all jobs.
+* Kraken2 does not use `--memory-mapping`, the same as a local run.
+* All jobs go to the `main` partition. To use a different partition, add `wanted_partition=<partition>`. lpcc does not use a QOS.
+* `run_HoMi_*` rules run on the computer that submits the jobs. Each nested HoMi run then submits its own jobs.
+* Only missing or older files make HoMi steps run again (`--rerun-triggers mtime`).
+
+The project folder and conda must have the same path on all nodes.
+
+1. Make the SLURM profile. Do this once at the beginning:
+   ```bash
+   profile_setup.py --cluster_type slurm-smt --output_dir ~/.config/snakemake
+   ```
+   Snakemake finds a profile in `~/.config/snakemake` by its name, `slurm`. If the profile is in a different folder, add `slurm_profile=<path to the profile>` to `--config`.
+2. Start a tmux session on the computer that submits the jobs: `tmux new -s bench`
+3. Go to the project folder on the shared disk: `cd /shared/big/HoMi/benchmarking`
+4. Do a dry run. Replace `<workflow>`:
+   ```bash
+   snakemake -s benchmarking.smk \
+       --config run=<workflow> executor=lpcc \
+       --profile slurm \
+       --rerun-triggers mtime \
+       -n
+   ```
+   or 
+   ```bash
+   EXECUTOR=lpcc bash run_benchmarking_local.sh synthetic -n
+   ```
+   Make sure that the dry run shows only the work that is not complete.
+
+5. Run the same command without `-n`. Use run_benchmarking_local.sh with the lpcc executor.
+
+   ```bash
+   export EXECUTOR=lpcc SKIP_HUMANN=false
+   bash run_benchmarking_local.sh gen_refs
+   bash run_benchmarking_local.sh semi
+   bash run_benchmarking_local.sh pereira
+   bash run_benchmarking_local.sh synthetic
+   bash run_benchmarking_local.sh compare_all
+   ```
+
+This pipeline deletes the HoMi intermediate files after each HoMi run, like is described in the local run section. 
+To keep the files, set `CLEANUP_HOMI=false`. The output goes to `lpcc_<workflow>.log`.
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `SLURM_PROFILE` | `slurm` | Profile name in `~/.config/snakemake`, or a path |
+| `HOMI_JOBS` | 16 | Maximum SLURM jobs at one time for each HoMi run |
+| `HOMI_MAX_THREADS` | 4 | Maximum threads for each job |
+| `PEREIRA_HUMANN_MEM_MB` | 28000 | Memory for each HUMAnN job in the Pereira runs |
+
+`KRAKEN_MEM_MB`, `SKIP_HUMANN`, `CLEANUP_HOMI` and `HUMANN_MEM_MB` also apply. `CORES`, `HOMI_MEM_MB`, `SMK_MEM_MB` and `CGROUP_MAX` apply only to local runs, because SLURM limits the memory and the CPUs.
+
+The profile sets `local-cores: 1`, so one nested HoMi run starts at a time. To start more nested HoMi runs at the same time, add `--local-cores 3`. Do this only after the first run makes the conda environments, because two runs can try to make the same environment.
+
+
 
 ### Legacy Scripts
 

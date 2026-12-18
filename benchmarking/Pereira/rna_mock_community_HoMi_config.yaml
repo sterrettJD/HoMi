@@ -85,7 +85,6 @@ host_map_method: HISAT2
 
 get_kraken_db_runtime: 600
 get_kraken_db_partition: acpu
-run_kraken_runtime: 8
 
 ################################
 ### Partition ###
@@ -118,3 +117,7 @@ default_long_partition_name: acpu
 ###############################
 ### Extra parameters ###
 run_kraken_extra: " --memory-mapping "
+# DIAMOND uses less memory with a smaller block size and more index chunks. This is slower, but the results are the same.
+# Without these options, HUMAnN with DIAMOND used more than 27 GB on Pereira sample 0.
+# --top 1 --outfmt 6 are the HUMAnN 3.9 defaults for uniref90. --diamond-options replaces the defaults, so they are here again.
+run_humann_nonhost_extra: ' --diamond-options "--top 1 --outfmt 6 --block-size 0.5 --index-chunks 4" '

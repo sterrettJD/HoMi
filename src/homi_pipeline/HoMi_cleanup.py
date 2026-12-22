@@ -38,12 +38,12 @@ import yaml
 # run_humann_nonhost and aggregate_humann_outs_nonhost declare the bugs lists as outputs
 HUMANN_TEMP_FILES_TO_KEEP = ("_metaphlan_bugs_list.tsv", "_metaphlan_bugs_list_v3.tsv", ".log")
 
-def get_args():
+def get_args(argv=None):
     parser = argparse.ArgumentParser(description="Delete intermediate files from a HoMi run.")
     parser.add_argument("config", help="HoMi config file")
     parser.add_argument("--delete", action="store_true",
                         help="delete the files. Without this option, the script only lists them.")
-    return parser.parse_args()
+    return parser.parse_args(argv)
 
 
 def read_config(config_path):
@@ -147,8 +147,8 @@ def delete_path(path):
         os.remove(path)
 
 
-def main():
-    args = get_args()
+def main(argv=None):
+    args = get_args(argv)
     config = read_config(args.config)
     paths = [path for path in (get_trimmed_reads_paths(config)
                                + get_kraken_paths(config)

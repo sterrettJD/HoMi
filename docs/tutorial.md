@@ -194,6 +194,8 @@ utility_mapping_db: data/humann_dbs/utility_mapping
 kraken_db: data/kraken2_db
 # host taxon ID to not be plotted in microbial taxa barplot
 host_tax_id: 9606
+# optional: kraken2 --confidence value, as one number or a list (default 0)
+# kraken_confidence: [0, 0.05]
 
 
 #################################
@@ -252,6 +254,15 @@ For example, if you are RAM-limited and don't want to load the full Kraken datab
 run_kraken_extra: " --memory-mapping "
 ```
 
+#### Kraken2 confidence
+
+`kraken_confidence` sets the kraken2 `--confidence` value. It is optional, and it can be one number or a list of numbers between 0 and 1. The default is 0, which is also the kraken2 default.
+
+HoMi runs Kraken2, Bracken and the aggregation one time for each value. The outputs for 0 go to `<PROJ>.f<trim_fwd>.<trunc_fwd>.r<trim_rev>.<trunc_rev>.nonhost.kraken`. The outputs for other values go to a folder with the value in its name, for example `<PROJ>.f0.0.r0.0.nonhost.kraken_conf0.05`.
+
+```
+kraken_confidence: [0, 0.05]
+```
 
 ### Running HoMi
 You can run HoMi with the following command. This should do everything for you. 
@@ -260,3 +271,19 @@ HoMi.py tutorial_HoMi_config.yaml --profile tutorial_slurm_profile/slurm
 ```
 
 NOTE: Expect the rules for creating stacked taxa barplots to fail in this example - there is not enough data, so they won't work. This is expected.
+
+### Cleaning up intermediate files
+HoMi keeps many large intermediate files. After a run, you can delete them with `HoMi_cleanup.py`, which is installed with HoMi. Run it from the folder where you ran HoMi, and give it your config file. Without `--delete`, it only lists the files and their sizes.
+
+```
+HoMi_cleanup.py tutorial_HoMi_config.yaml           # list only
+HoMi_cleanup.py tutorial_HoMi_config.yaml --delete  # delete
+```
+
+It deletes:
+- the adapter trimmed and trimmed reads, if host read removal and both MultiQC reports are done.
+- the Kraken2 classified and unclassified reads and the Kraken2 per read outputs (`*.kraken.txt`), for each `kraken_confidence` value.
+- the HUMAnN temp files, if the aggregated HUMAnN outputs exist. The MetaPhlAn bugs lists and the logs are kept.
+- the nonhost reads, if the reads breakdown report, the aggregated Kraken2 outputs and the aggregated HUMAnN outputs exist.
+
+You can use it on a run that is not complete. Snakemake does not run HoMi steps again because of these deletions. If you want to use the nonhost reads for other analyses, copy them before you use `--delete`.

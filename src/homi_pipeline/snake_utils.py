@@ -151,6 +151,76 @@ def get_kraken_db_loc(default, config):
         return loc
     return default
 
+
+def get_kraken_confidences(config):
+    """
+    Returns the kraken2 --confidence values from the config param kraken_confidence,
+    as a list of floats. The param can be one number or a list of numbers.
+    Each value must be between 0 and 1. Duplicates are removed, and the order is kept.
+    If the param is missing, [0.0] (the kraken2 default) is returned.
+    """
+    confidences = config.get("kraken_confidence", 0)
+    if confidences is None:
+        confidences = 0
+    if not isinstance(confidences, (list, tuple)):
+        confidences = [confidences]
+    if len(confidences) == 0:
+        raise ValueError("kraken_confidence is an empty list. Give at least one value, such as 0.")
+
+    out = []
+    for conf in confidences:
+        # bool is a subclass of int, but True/False are not confidence values
+        if isinstance(conf, bool):
+            raise ValueError(f"kraken_confidence values must be numbers, not {conf}.")
+        try:
+            conf = float(conf)
+        except (TypeError, ValueError):
+            raise ValueError(f"kraken_confidence values must be numbers, not {conf}.")
+        if not 0 <= conf <= 1:
+            raise ValueError(f"kraken_confidence values must be between 0 and 1, not {conf}.")
+        if conf not in out:
+            out.append(conf)
+    return out
+
+
+def get_kraken_dir_name(confidence):
+    """
+    Returns the name of the kraken output folder for a kraken2 --confidence value.
+    The folder for confidence 0 is "kraken", so outputs of the default stay where they were.
+    Other values give "kraken_conf<value>", e.g. "kraken_conf0.05".
+    """
+    confidence = float(confidence)
+    if confidence == 0:
+        return "kraken"
+    return f"kraken_conf{confidence}"
+
+
+def get_kraken_confidence_from_dir(kraken_dir):
+    """
+    Returns the kraken2 --confidence value for a kraken output folder name
+    from get_kraken_dir_name: "kraken" gives 0.0, "kraken_conf0.05" gives 0.05.
+    """
+    if kraken_dir == "kraken":
+        return 0.0
+    prefix = "kraken_conf"
+    if not kraken_dir.startswith(prefix):
+        raise ValueError(f"{kraken_dir} is not a kraken output folder name (kraken or kraken_conf<value>).")
+    return float(kraken_dir[len(prefix):])
+
+
+def get_kraken_extra_args(config, kraken_dir):
+    """
+    Returns the extra kraken2 arguments for a kraken output folder:
+    run_kraken_extra from the config, and --confidence <value> if the confidence is not 0.
+    For confidence 0, this is exactly run_kraken_extra, as before kraken_confidence was added,
+    so that earlier kraken outputs do not run again because of changed params.
+    """
+    extra = get_rule_extra_args(config, "run_kraken")
+    confidence = get_kraken_confidence_from_dir(kraken_dir)
+    if confidence == 0:
+        return extra
+    return f"{extra} --confidence {confidence}"
+
 def get_tpm_converter_path():
     converter = shutil.which("counts_to_tpm.py")
 

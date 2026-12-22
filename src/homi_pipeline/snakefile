@@ -2,7 +2,7 @@ import pandas as pd
 from importlib.resources import files
 from os.path import join as pj
 from os.path import split
-from homi_pipeline.snake_utils import hostile_db_to_path, get_adapters_path, get_nonpareil_rmd_path, get_nonpareil_html_path, get_agg_script_path, get_mphlan_conv_script_path, get_taxa_barplot_rmd_path, get_sam2bam_path, get_func_barplot_rmd_path, get_partition, get_mem, get_runtime, get_threads, get_host_mapping_samples, get_slurm_extra, get_gmm_rmd_path, get_kraken_db_loc, get_tpm_converter_path, get_host_map_method, get_rule_extra_args, get_metaphlan_index_name, get_R_installation_path, get_read_reports_path, get_hostile_aligner, get_hostile_exts, get_hostile_index_prefix, get_reads_breakdown_inputs, get_genefams_arg
+from homi_pipeline.snake_utils import hostile_db_to_path, get_adapters_path, get_nonpareil_rmd_path, get_nonpareil_html_path, get_agg_script_path, get_mphlan_conv_script_path, get_taxa_barplot_rmd_path, get_sam2bam_path, get_func_barplot_rmd_path, get_partition, get_mem, get_runtime, get_threads, get_host_mapping_samples, get_slurm_extra, get_gmm_rmd_path, get_kraken_db_loc, get_tpm_converter_path, get_host_map_method, get_rule_extra_args, get_metaphlan_index_name, get_R_installation_path, get_read_reports_path, get_hostile_aligner, get_hostile_exts, get_hostile_index_prefix, get_reads_breakdown_inputs, get_genefams_arg, get_kraken_confidences, get_kraken_dir_name, get_kraken_extra_args
 
 METADATA = pd.read_csv(config["METADATA"].strip())
 SAMPLES = METADATA["Sample"].tolist()
@@ -21,6 +21,12 @@ HOSTILE_DB_PATH = hostile_db_to_path(HOSTILE_DB_NAME,
 trim_trunc_path = f"{config['PROJ']}.f{config['trim_fwd']}.{config['trunc_fwd']}.r{config['trim_rev']}.{config['trunc_rev']}"
 
 hostile_index_exts = get_hostile_exts(config)
+
+# kraken2 --confidence values. Confidence 0 writes to {trim_trunc_path}.nonhost.kraken,
+# other values write to {trim_trunc_path}.nonhost.kraken_conf<value>
+KRAKEN_CONFIDENCES = get_kraken_confidences(config)
+KRAKEN_DIRS = [get_kraken_dir_name(conf) for conf in KRAKEN_CONFIDENCES]
+NONZERO_KRAKEN_DIRS = [kdir for kdir in KRAKEN_DIRS if kdir != "kraken"]
 
 rule all:
   """
@@ -65,8 +71,11 @@ rule all:
     pj(f"{trim_trunc_path}.{get_host_map_method(config)}", "counts_tpm.tsv"),
 
     # Bracken combined out
-    pj(f"{trim_trunc_path}.nonhost.kraken", "Combined-taxonomy.tsv"),
-    pj(f"{trim_trunc_path}.nonhost.kraken", "Kraken_microshades.html"),
+    # (one folder for each kraken_confidence value)
+    expand(pj(f"{trim_trunc_path}.nonhost.{{kraken_dir}}", "Combined-taxonomy.tsv"),
+           kraken_dir=KRAKEN_DIRS),
+    expand(pj(f"{trim_trunc_path}.nonhost.{{kraken_dir}}", "Kraken_microshades.html"),
+           kraken_dir=KRAKEN_DIRS),
     pj(f"{trim_trunc_path}.nonhost.humann", "Gut_metabolic_modules.csv"),
 
     # reads breakdown report
@@ -877,9 +886,19 @@ rule get_kraken_db:
     """
 
 
+# The kraken_dir wildcard is "kraken" for kraken_confidence 0 and "kraken_conf<value>" for other values
+# (e.g. kraken_conf0.05). 
+KRAKEN_DIR_CONSTRAINT = r"kraken(_conf[0-9]+\.[0-9]+)?"
+kraken_out_dir = f"{trim_trunc_path}.nonhost." + "{kraken_dir}"
+kraken_out_dir_constrained = f"{trim_trunc_path}.nonhost." + "{kraken_dir," + KRAKEN_DIR_CONSTRAINT + "}"
+
+def get_kraken_out_dir(wildcards):
+  return f"{trim_trunc_path}.nonhost.{wildcards.kraken_dir}"
+
+
 rule run_kraken:
   """
-  This rule runs Kraken2 for each sample.
+  This rule runs Kraken2 for each sample, for each kraken_confidence value.
   """
   input:
     FWD=pj(f"{trim_trunc_path}.nonhost",
@@ -889,9 +908,9 @@ rule run_kraken:
     HASH=pj(kraken_db_loc, "hash.k2d") # if the full db dir is passed here, kraken will be rerun after bracken building
                                               # because bracken-build modifies that directory
   output: 
-    OUTFILE=pj(f"{trim_trunc_path}.nonhost.kraken", 
+    OUTFILE=pj(kraken_out_dir_constrained,
               "{sample}.kraken.txt"),
-    REPORT=pj(f"{trim_trunc_path}.nonhost.kraken", 
+    REPORT=pj(kraken_out_dir_constrained,
               "{sample}.kreport2")
   resources:
     partition=get_partition("short", config, "run_kraken"),
@@ -901,9 +920,10 @@ rule run_kraken:
   threads: get_threads(16, config, "run_kraken")
   conda: files("homi_pipeline").joinpath("conda_envs", "kraken.yaml")
   params:
-    out_dir=f"{trim_trunc_path}.nonhost.kraken",
+    out_dir=get_kraken_out_dir,
     database=kraken_db_loc,
-    extra=get_rule_extra_args(config, "run_kraken")
+    # run_kraken_extra, plus --confidence <value> if the confidence is not 0
+    extra=lambda wildcards: get_kraken_extra_args(config, wildcards.kraken_dir)
   shell:
     """
     mkdir -p {params.out_dir}
@@ -920,10 +940,10 @@ rule run_bracken:
   input:
     KRAKEN_HASH=pj(kraken_db_loc, "hash.k2d"),
     KMERS_DIST=pj(kraken_db_loc, "database150mers.kmer_distrib"),
-    REPORT=pj(f"{trim_trunc_path}.nonhost.kraken", 
+    REPORT=pj(kraken_out_dir,
               "{sample}.kreport2")
   output:
-    REPORT=pj(f"{trim_trunc_path}.nonhost.kraken", 
+    REPORT=pj(kraken_out_dir_constrained,
               "{sample}.bracken")
   resources:
     partition=get_partition("short", config, "run_bracken"),
@@ -944,13 +964,14 @@ rule run_bracken:
 rule aggregate_bracken:
   """
   This rule aggregates Bracken outputs across samples.
+  It has a wildcard, so it cannot be a target. Use aggregate_bracken_all_confidences instead.
   """
   input:
-    expand(pj(f"{trim_trunc_path}.nonhost.kraken", 
+    expand(pj(kraken_out_dir,
               "{sample}.bracken"),
-           sample=SAMPLES)
+           sample=SAMPLES, allow_missing=True)
   output:
-    pj(f"{trim_trunc_path}.nonhost.kraken", "Combined-taxonomy.tsv")
+    pj(kraken_out_dir_constrained, "Combined-taxonomy.tsv")
   resources:
     partition=get_partition("short", config, "aggregate_bracken"),
     mem_mb=get_mem(int(4*1000), config, "aggregate_bracken"), # MB
@@ -959,7 +980,7 @@ rule aggregate_bracken:
   threads: get_threads(1, config, "aggregate_bracken")
   conda: files("homi_pipeline").joinpath("conda_envs", "bit.yaml")
   params:
-    dirpath=f"{trim_trunc_path}.nonhost.kraken"
+    dirpath=get_kraken_out_dir
   shell:
     """
     cd {params.dirpath}
@@ -983,10 +1004,10 @@ rule taxa_barplot_kraken:
   This rule runs a .Rmd file that creates microshaded taxa barplots using Kraken/Bracken taxonomic profiles. 
   """
   input:
-    data=pj(f"{trim_trunc_path}.nonhost.kraken", "Combined-taxonomy.tsv"),
+    data=pj(kraken_out_dir, "Combined-taxonomy.tsv"),
     r_installed="R_packages_installed"
   output:
-    pj(f"{trim_trunc_path}.nonhost.kraken", 
+    pj(kraken_out_dir_constrained,
                 "Kraken_microshades.html")
   resources:
     partition=get_partition("short", config, "taxa_barplot_kraken"),
@@ -997,16 +1018,34 @@ rule taxa_barplot_kraken:
   conda: files("homi_pipeline").joinpath("conda_envs", "r_env.yaml")
   params:
     rmd_path=get_taxa_barplot_rmd_path(map_method="Kraken"),
-    bugslist=pj(os.getcwd(), f"{trim_trunc_path}.nonhost.kraken",
+    bugslist=lambda wildcards: pj(os.getcwd(), get_kraken_out_dir(wildcards),
                 "Combined-taxonomy.tsv"),
     host_taxon_id=config.get("host_tax_id", ""),
-    output_dir=pj(os.getcwd(), f"{trim_trunc_path}.nonhost.kraken"),
+    output_dir=lambda wildcards: pj(os.getcwd(), get_kraken_out_dir(wildcards)),
     metadata=pj(os.getcwd(), config['METADATA'])
   shell:
     """
     Rscript \
     -e "rmarkdown::render('{params.rmd_path}', output_dir='{params.output_dir}', params=list(bugslist='{params.bugslist}', metadata='{params.metadata}', directory='{params.output_dir}', host_taxon_id='{params.host_taxon_id}'))"
     """
+
+
+rule aggregate_bracken_all_confidences:
+  """
+  Target rule: aggregated Bracken outputs for every kraken_confidence value.
+  """
+  input:
+    expand(pj(f"{trim_trunc_path}.nonhost.{{kraken_dir}}", "Combined-taxonomy.tsv"),
+           kraken_dir=KRAKEN_DIRS)
+
+
+rule aggregate_bracken_nonzero_confidences:
+  """
+  Target rule: aggregated Bracken outputs for the kraken_confidence values other than 0.
+  """
+  input:
+    expand(pj(f"{trim_trunc_path}.nonhost.{{kraken_dir}}", "Combined-taxonomy.tsv"),
+           kraken_dir=NONZERO_KRAKEN_DIRS)
 
 
 #################################

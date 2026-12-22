@@ -78,3 +78,20 @@ def test_config_checker_recommended(config, capsys):
     captured = capsys.readouterr()
     all_rec_printed = all(sub in captured.out for sub in recommended.keys())
     assert all_rec_printed
+
+def test_config_checker_kraken_confidence_valid(config):
+    config["kraken_confidence"] = [0, 0.05]
+    cc.check_kraken_confidence(config)
+    config["kraken_confidence"] = 0.1
+    cc.check_kraken_confidence(config)
+
+
+def test_config_checker_kraken_confidence_missing_ok(config):
+    cc.check_kraken_confidence(config)
+
+
+@pytest.mark.parametrize("bad", [2, [0, -1], "abc"])
+def test_config_checker_kraken_confidence_invalid(config, bad):
+    config["kraken_confidence"] = bad
+    with pytest.raises(ValueError, match="kraken_confidence"):
+        cc.check_kraken_confidence(config)

@@ -154,3 +154,53 @@ def test_get_reads_breakdown_inputs_skip_humann():
 def test_get_genefams_arg():
     assert su.get_genefams_arg(dict(), "proj") == "--genefams_filepath proj.nonhost.humann/all_genefamilies.tsv"
     assert su.get_genefams_arg({"skip_humann": True}, "proj") == ""
+
+
+def test_get_kraken_confidences_default():
+    assert su.get_kraken_confidences({}) == [0.0]
+
+
+def test_get_kraken_confidences_scalar():
+    assert su.get_kraken_confidences({"kraken_confidence": 0.05}) == [0.05]
+
+
+def test_get_kraken_confidences_list_dedupe():
+    config = {"kraken_confidence": [0, 0.05, 0.0, "0.05", 1]}
+    assert su.get_kraken_confidences(config) == [0.0, 0.05, 1.0]
+
+
+@pytest.mark.parametrize("bad", [1.5, -0.1, "high", True, [], [0, None]])
+def test_get_kraken_confidences_bad(bad):
+    with pytest.raises(ValueError):
+        su.get_kraken_confidences({"kraken_confidence": bad})
+
+
+@pytest.mark.parametrize("conf,expected", [(0, "kraken"), (0.0, "kraken"),
+                                           (0.05, "kraken_conf0.05"), (1, "kraken_conf1.0"),
+                                           ("0.50", "kraken_conf0.5")])
+def test_get_kraken_dir_name(conf, expected):
+    assert su.get_kraken_dir_name(conf) == expected
+
+
+@pytest.mark.parametrize("kraken_dir,expected", [("kraken", 0.0), ("kraken_conf0.05", 0.05),
+                                                 ("kraken_conf1.0", 1.0)])
+def test_get_kraken_confidence_from_dir(kraken_dir, expected):
+    assert su.get_kraken_confidence_from_dir(kraken_dir) == expected
+
+
+def test_get_kraken_confidence_from_dir_bad():
+    with pytest.raises(ValueError):
+        su.get_kraken_confidence_from_dir("humann")
+
+
+def test_get_kraken_extra_args_conf0_unchanged():
+    # confidence 0 must give exactly run_kraken_extra, so earlier outputs do not run again
+    config = {"run_kraken_extra": " --memory-mapping "}
+    assert su.get_kraken_extra_args(config, "kraken") == " --memory-mapping "
+    assert su.get_kraken_extra_args({}, "kraken") == ""
+
+
+def test_get_kraken_extra_args_nonzero():
+    config = {"run_kraken_extra": " --memory-mapping "}
+    assert su.get_kraken_extra_args(config, "kraken_conf0.05") == " --memory-mapping  --confidence 0.05"
+    assert su.get_kraken_extra_args({}, "kraken_conf0.05") == " --confidence 0.05"

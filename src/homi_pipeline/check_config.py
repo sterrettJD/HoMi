@@ -3,6 +3,7 @@
 import argparse
 import pandas as pd
 from homi_pipeline.HoMi_cleanup import read_config
+from homi_pipeline.snake_utils import get_kraken_confidences
 
 
 def get_args():
@@ -89,14 +90,28 @@ def check_metadata_cols(config, metadata_path):
         raise ValueError(f"rev_reads_path {rev} can't be found in your metadata. Please check this.")
 
 
+def check_kraken_confidence(config):
+    """
+    Checks the optional kraken_confidence param.
+    It can be one number or a list of numbers, each between 0 and 1.
+    Raises a ValueError if a value is wrong.
+    """
+    try:
+        get_kraken_confidences(config)
+    except ValueError as e:
+        raise ValueError(f"{e} kraken_confidence is the kraken2 --confidence value, "
+                         "as one number or a list of numbers, such as [0, 0.05].") from e
+
+
 def run_checker(config):
     """
     Runs checks for params' existence and types and metadata columns existence.
-    Takes the parsed config as an input and returns nothing. 
+    Takes the parsed config as an input and returns nothing.
     Errors will be raised if there are issues.
     """
     check_strings(config)
     check_nums(config)
+    check_kraken_confidence(config)
     check_metadata_cols(config, metadata_path=config["METADATA"])
 
 

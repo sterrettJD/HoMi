@@ -287,11 +287,17 @@ rule run_HoMi_synthetic_communities:
         homi_runs=1
     params:
         homi_args=homi_args,
-        cleanup_flag=homi_cleanup_flag
+        cleanup_flag=homi_cleanup_flag,
+        kraken_conf_homi_args=kraken_conf_homi_args
     shell:
         """
+        # Two HoMi runs. The first makes only the Kraken2 outputs for kraken_confidence values other
+        # than 0 (it makes the nonhost reads again if cleanup deleted them). Cleanup then deletes these reads
+        # again, so that the second HoMi run does not run HUMAnN or Kraken2 at confidence 0 again.
+        HoMi.py {input.homi_config} {params.kraken_conf_homi_args} --unlock && \
+        HoMi_cleanup.py {input.homi_config} {params.cleanup_flag} && \
         HoMi.py {input.homi_config} {params.homi_args} --unlock && \
-        python cleanup_homi_run.py {input.homi_config} {params.cleanup_flag} && \
+        HoMi_cleanup.py {input.homi_config} {params.cleanup_flag} && \
         touch {output}
         """
 
@@ -367,11 +373,17 @@ rule run_HoMi_synthetic_transcriptomes:
         homi_runs=1
     params:
         homi_args=homi_args,
-        cleanup_flag=homi_cleanup_flag
+        cleanup_flag=homi_cleanup_flag,
+        kraken_conf_homi_args=kraken_conf_homi_args
     shell:
         """
+        # Two HoMi runs. The first makes only the Kraken2 outputs for kraken_confidence values other
+        # than 0 (it makes the nonhost reads again if cleanup deleted them). Cleanup then deletes these reads
+        # again, so that the second HoMi run does not run HUMAnN or Kraken2 at confidence 0 again.
+        HoMi.py {input.homi_config} {params.kraken_conf_homi_args} --unlock && \
+        HoMi_cleanup.py {input.homi_config} {params.cleanup_flag} && \
         HoMi.py {input.homi_config} {params.homi_args} --unlock && \
-        python cleanup_homi_run.py {input.homi_config} {params.cleanup_flag} && \
+        HoMi_cleanup.py {input.homi_config} {params.cleanup_flag} && \
         touch {output}
         """
 
@@ -404,6 +416,10 @@ rule plot_taxonomy_boxplots:
     output:
         genus_plot="taxonomy_compared/{index}/{proj}/{method}_genus.pdf",
         species_plot="taxonomy_compared/{index}/{proj}/{method}_species.pdf"
+    # so that this rule does not match the kraken_conf<value>/ plots of plot_taxonomy_boxplots_kraken_conf
+    wildcard_constraints:
+        proj="[^/]+",
+        method="kraken|metaphlan"
     conda: r_conda
     threads: 1
     resources:
@@ -424,4 +440,33 @@ rule plot_taxonomy_boxplots:
         elif [[ "{wildcards.method}" == "kraken" ]]; then
             Rscript {params.script} -i {params.homi_proj}.f0.0.r0.0.nonhost.kraken/Combined-taxonomy.tsv -t kraken -o {params.outdir}
         fi
+        """
+
+
+## taxonomy plots for the Kraken2 outputs at kraken_confidence values other than 0.
+## Compare_taxonomy.R writes kraken_genus.pdf and kraken_species.pdf, so each confidence gets its
+## own folder. Then the plots for confidence 0 are not written over.
+rule plot_taxonomy_boxplots_kraken_conf:
+    input:
+        "{index}_HoMi_is_done_{proj}"
+    output:
+        genus_plot="taxonomy_compared/{index}/{proj}/kraken_conf{conf}/kraken_genus.pdf",
+        species_plot="taxonomy_compared/{index}/{proj}/kraken_conf{conf}/kraken_species.pdf"
+    wildcard_constraints:
+        proj="[^/]+",
+        conf="[0-9]+\\.[0-9]+"
+    conda: r_conda
+    threads: 1
+    resources:
+        partition=hpc_partition,
+        mem_mb=int(4*1000), # MB
+        runtime=int(1*60) # min
+    params:
+        script="Compare_taxonomy.R",
+        outdir="taxonomy_compared/{index}/{proj}/kraken_conf{conf}",
+        homi_proj=get_synthetic_homi_proj
+    shell:
+        """
+        mkdir -p {params.outdir}
+        Rscript {params.script} -i {params.homi_proj}.f0.0.r0.0.nonhost.kraken_conf{wildcards.conf}/Combined-taxonomy.tsv -t kraken -o {params.outdir}
         """

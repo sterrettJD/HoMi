@@ -43,11 +43,17 @@ rule run_HoMi_mock_data:
         homi_runs=1
     params:
         homi_args=pereira_homi_args,
-        cleanup_flag=homi_cleanup_flag
+        cleanup_flag=homi_cleanup_flag,
+        kraken_conf_homi_args=kraken_conf_homi_args
     shell:
         """
+        # Two HoMi runs. The first makes only the Kraken2 outputs for kraken_confidence values other
+        # than 0 (it makes the nonhost reads again if cleanup deleted them). Cleanup then deletes these reads
+        # again, so that the second HoMi run does not run HUMAnN or Kraken2 at confidence 0 again.
+        HoMi.py {input.homi_config} {params.kraken_conf_homi_args} --unlock && \
+        HoMi_cleanup.py {input.homi_config} {params.cleanup_flag} && \
         HoMi.py {input.homi_config} {params.homi_args} --unlock && \
-        python cleanup_homi_run.py {input.homi_config} {params.cleanup_flag} && \
+        HoMi_cleanup.py {input.homi_config} {params.cleanup_flag} && \
         touch {output}
         """
 

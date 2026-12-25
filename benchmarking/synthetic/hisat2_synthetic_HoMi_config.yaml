@@ -60,6 +60,9 @@ utility_mapping_db: synthetic/data/humann_dbs/utility_mapping
 ### Kraken + Bracken ###
 # database location
 kraken_db: synthetic/data/kraken2_db_2
+# kraken2 --confidence values. 0 writes to <PROJ>.f*.r*.nonhost.kraken,
+# other values write to <PROJ>.f*.r*.nonhost.kraken_conf<value> (e.g. kraken_conf0.05)
+kraken_confidence: [0, 0.05]
 # host taxon ID to not be plotted in microbial taxa barplot
 host_tax_id: 9606
 

@@ -47,16 +47,21 @@ HUMANN_MEM_MB = int(config.get("humann_mem_mb", 24000))
 ## The Pereira HoMi configs also set DIAMOND options that use less memory (run_humann_nonhost_extra).
 PEREIRA_HUMANN_MEM_MB = int(config.get("pereira_humann_mem_mb", 28000))
 
-## local runs delete the HoMi intermediate files after each HoMi run (cleanup_homi_run.py).
+## local runs delete the HoMi intermediate files after each HoMi run (HoMi_cleanup.py).
 ## The plots use only the reads breakdown, Kraken2 and MetaPhlAn outputs.
-## Otherwise, cleanup_homi_run.py only lists the files.
+## Otherwise, HoMi_cleanup.py only lists the files.
 CLEANUP_HOMI = str(config.get("cleanup_homi", IS_LOCAL)).lower() == "true"
 homi_cleanup_flag = "--delete" if CLEANUP_HOMI else ""
 
 ## nested HoMi targets for local and lpcc runs. Explicit targets keep HoMi from running its rule all,
 ## which also asks for host read mapping (210 GB) and nonpareil outputs.
 ## The MultiQC reports read the trimmed reads, so they must be made before those are deleted.
-LOCAL_HOMI_TARGETS = "aggregate_bracken reads_breakdown multiqc_pass1 multiqc_pass2"
+LOCAL_HOMI_TARGETS = "aggregate_bracken_all_confidences reads_breakdown multiqc_pass1 multiqc_pass2"
+## Targets for the first nested HoMi run: Kraken2 outputs for the kraken_confidence values (in the HoMi
+## configs) other than 0. If cleanup deleted the nonhost reads, HoMi makes them again for these targets.
+## The other targets are in a second HoMi run after cleanup. If they were in the same run, the
+## steps that read the new nonhost reads (HUMAnN, Kraken2 at confidence 0) would run again.
+KRAKEN_CONF_HOMI_TARGETS = "aggregate_bracken_nonzero_confidences"
 LOCAL_HUMANN_TARGETS = "aggregate_humann_outs_nonhost"
 
 ## The HoMi configs set run_kraken_extra to --memory-mapping for the large HPC database.
@@ -74,13 +79,17 @@ LPCC_SMALL_JOB_RESOURCES = ("remove_adapters:mem_mb=3000 "
                             "trim_forward:mem_mb=4000 "
                             "trim_reverse:mem_mb=4000")
 SLURM_HOMI_ARGS = """--profile slurm --snakemake_extra "--jobs 40 --default-resources qos=cpu-normal --until host_filter" """
+SLURM_KRAKEN_CONF_HOMI_ARGS = f"""--profile slurm --snakemake_extra "{KRAKEN_CONF_HOMI_TARGETS} --jobs 40 --default-resources qos=cpu-normal" """
 
 
-def build_targets_and_config(homi_config, skip_humann):
+def build_targets_and_config(homi_config, skip_humann, kraken_conf_only=False):
     """
     Returns the nested HoMi targets and one --config with all values.
     --config takes a list of values, so all values go in one --config.
+    kraken_conf_only=True gives only the targets for the first HoMi run (KRAKEN_CONF_HOMI_TARGETS).
     """
+    if kraken_conf_only:
+        return f"{KRAKEN_CONF_HOMI_TARGETS} --config {homi_config} skip_humann=True"
     if skip_humann:
         return f"{LOCAL_HOMI_TARGETS} --config {homi_config} skip_humann=True"
     return f"{LOCAL_HOMI_TARGETS} {LOCAL_HUMANN_TARGETS} --config {homi_config}"
@@ -97,16 +106,16 @@ def build_set_resources(kraken_mem_mb, humann_mem_mb, skip_humann):
     return set_resources
 
 
-def build_local_homi_args(cores, mem_mb, kraken_mem_mb, humann_mem_mb, skip_humann):
+def build_local_homi_args(cores, mem_mb, kraken_mem_mb, humann_mem_mb, skip_humann, kraken_conf_only=False):
     """
     Returns the HoMi.py arguments for a local run.
     Targets must come first in --snakemake_extra, because HoMi.py adds it at the end of
     the snakemake command, and --resources and --set-resources take a list of values.
     """
-    targets_and_config = build_targets_and_config(LOCAL_HOMI_CONFIG, skip_humann)
+    targets_and_config = build_targets_and_config(LOCAL_HOMI_CONFIG, skip_humann, kraken_conf_only)
     set_resources = build_set_resources(kraken_mem_mb, humann_mem_mb, skip_humann)
     # Snakemake 7 cannot create conda environments with mamba 2, so use conda.
-    # cleanup_homi_run.py deletes the intermediate files. If a changed param or code made
+    # HoMi_cleanup.py deletes the intermediate files. If a changed param or code made
     # a completed step run again, HoMi would have to start again from read trimming.
     # So only missing or older files make HoMi steps run.
     snakemake_extra = (f"{targets_and_config} "
@@ -118,7 +127,7 @@ def build_local_homi_args(cores, mem_mb, kraken_mem_mb, humann_mem_mb, skip_huma
 
 
 def build_lpcc_homi_args(profile, partition, jobs, max_threads,
-                         kraken_mem_mb, humann_mem_mb, skip_humann):
+                         kraken_mem_mb, humann_mem_mb, skip_humann, kraken_conf_only=False):
     """
     Returns the HoMi.py arguments for a run on lpcc with SLURM.
     This is the same as a local run, but SLURM controls the memory and the CPUs.
@@ -128,7 +137,7 @@ def build_lpcc_homi_args(profile, partition, jobs, max_threads,
                    f"default_short_partition_name={partition} "
                    f"default_long_partition_name={partition} "
                    f"get_kraken_db_partition={partition}")
-    targets_and_config = build_targets_and_config(homi_config, skip_humann)
+    targets_and_config = build_targets_and_config(homi_config, skip_humann, kraken_conf_only)
     set_resources = (f"{build_set_resources(kraken_mem_mb, humann_mem_mb, skip_humann)} "
                      f"{LPCC_SMALL_JOB_RESOURCES}")
     # The other args are the same as in build_local_homi_args.
@@ -145,15 +154,21 @@ def build_lpcc_homi_args(profile, partition, jobs, max_threads,
 if IS_LOCAL:
     homi_args = build_local_homi_args(HOMI_CORES, HOMI_MEM_MB, KRAKEN_MEM_MB,
                                       HUMANN_MEM_MB, SKIP_HUMANN)
+    kraken_conf_homi_args = build_local_homi_args(HOMI_CORES, HOMI_MEM_MB, KRAKEN_MEM_MB,
+                                                  HUMANN_MEM_MB, SKIP_HUMANN, kraken_conf_only=True)
     # the outer snakemake counts this memory for each nested HoMi run
     homi_job_mem_mb = HOMI_MEM_MB
 elif IS_LPCC:
     homi_args = build_lpcc_homi_args(SLURM_PROFILE, hpc_partition, HOMI_JOBS, HOMI_MAX_THREADS,
                                      KRAKEN_MEM_MB, HUMANN_MEM_MB, SKIP_HUMANN)
+    kraken_conf_homi_args = build_lpcc_homi_args(SLURM_PROFILE, hpc_partition, HOMI_JOBS, HOMI_MAX_THREADS,
+                                                 KRAKEN_MEM_MB, HUMANN_MEM_MB, SKIP_HUMANN,
+                                                 kraken_conf_only=True)
     # run_HoMi_* rules are localrules on lpcc. They only submit the nested HoMi jobs.
     homi_job_mem_mb = int(1*1000)
 else:
     homi_args = SLURM_HOMI_ARGS
+    kraken_conf_homi_args = SLURM_KRAKEN_CONF_HOMI_ARGS
     homi_job_mem_mb = int(8*1000)
 
 # CONDA ENVIRONMENT PATHS!
@@ -217,6 +232,10 @@ indexes = ["dna", "rna", "hisat2"]
 # metaphlan taxonomy comes from HUMAnN, so it is only plotted if HUMAnN runs
 taxonomy_methods = ["kraken"] if SKIP_HUMANN else ["kraken", "metaphlan"]
 
+# kraken_confidence values other than 0 in the HoMi configs. Each value gets its own taxonomy plots.
+# Keep this the same as kraken_confidence in the HoMi configs.
+kraken_plot_confidences = [0.05]
+
 # HoMi writes outputs to the PROJ path in each HoMi config, e.g. synthetic/homi_outputs/dna_transcriptomes_p30
 synthetic_homi_proj_suffixes = {
     "synthetic": "",
@@ -273,7 +292,14 @@ synthetic_outs = [expand(os.path.join(synthetic_work_dir, synthetic_communities_
                       proj=["synthetic_transcriptomes_p30", 
                             "synthetic_transcriptomes_p40", 
                             "synthetic"],
-                      method=taxonomy_methods)]
+                      method=taxonomy_methods),
+                  expand("taxonomy_compared/{index}/{proj}/kraken_conf{conf}/kraken_{level}.pdf",
+                      index=indexes,
+                      proj=["synthetic_transcriptomes_p30",
+                            "synthetic_transcriptomes_p40",
+                            "synthetic"],
+                      conf=kraken_plot_confidences,
+                      level=["genus", "species"])]
 
 synthetic_homi_args = homi_args
 

@@ -78,7 +78,9 @@ LPCC_SMALL_JOB_RESOURCES = ("remove_adapters:mem_mb=3000 "
                             "run_bracken:mem_mb=4000 "
                             "trim_forward:mem_mb=4000 "
                             "trim_reverse:mem_mb=4000")
-SLURM_HOMI_ARGS = """--profile slurm --snakemake_extra "--jobs 40 --default-resources qos=cpu-normal --until host_filter" """
+## The original Alpine runs stopped the nested HoMi runs after host read removal (--until host_filter).
+# SLURM_HOMI_ARGS = """--profile slurm --snakemake_extra "--jobs 40 --default-resources qos=cpu-normal --until host_filter" """
+SLURM_HOMI_ARGS = """--profile slurm --snakemake_extra "--jobs 40 --default-resources qos=cpu-normal" """
 SLURM_KRAKEN_CONF_HOMI_ARGS = f"""--profile slurm --snakemake_extra "{KRAKEN_CONF_HOMI_TARGETS} --jobs 40 --default-resources qos=cpu-normal" """
 
 
